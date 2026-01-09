@@ -1,10 +1,18 @@
 from collections.abc import Sequence
+import os
+import sys
 
 from lxml import etree
 from lxml.etree import Element
 
 from src.game_entities.entity import Entity
 from datetime import datetime
+
+
+def is_web_environment() -> bool:
+    """Check if running in a web/Pyodide environment."""
+    return sys.platform == "emscripten" or "pyodide" in sys.modules
+
 
 class SaveStateManager:
     """ """
@@ -17,7 +25,8 @@ class SaveStateManager:
 
     def save_game(self, file_id):
         """
-        Save the current state of the game to the given file in XML format
+        Save the current state of the game to the given file in XML format.
+        In web environment, this may use browser localStorage or fail gracefully.
 
         Keyword Arguments:
         file_id -- the id of the save file to use
@@ -25,18 +34,24 @@ class SaveStateManager:
         timestamp = etree.Element("timestamp")
         timestamp.text = datetime.now().strftime("%Y-%m-%d %H:%M")
 
+        try:
+            # Ensure saves directory exists
+            os.makedirs("saves", exist_ok=True)
 
+            # Default save files location accessed in /saves/
+            with open(f"{self.save_filepath}{file_id}.xml", "w+", encoding="utf-8") as save_file:
+                level = self._save_level()
+                self.tree.append(timestamp)
+                self.tree.append(level)
 
-        # Default save files location accessed in /saves/
-        with open(f"{self.save_filepath}{file_id}.xml", "w+", encoding="utf-8") as save_file:
-            level = self._save_level()
-            self.tree.append(timestamp)
-            self.tree.append(level)
-
-            # Store XML tree in file
-            save_file.write(
-                etree.tostring(self.tree, pretty_print=True, encoding="unicode")
-            )
+                # Store XML tree in file
+                save_file.write(
+                    etree.tostring(self.tree, pretty_print=True, encoding="unicode")
+                )
+        except (OSError, IOError):
+            # In web environment, saves are not persistent
+            if is_web_environment():
+                print("Web environment: Game save not persisted")
 
     def _save_level(self):
         """
