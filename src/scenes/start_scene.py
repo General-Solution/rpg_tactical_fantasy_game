@@ -4,10 +4,13 @@ corresponding to the main menu.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
+from io import StringIO
 from typing import Optional
 
 import pygame
+from lxml import etree
 from lxml.etree import XMLSyntaxError
 from pygamepopup.components import InfoBox, TextElement
 from pygamepopup.menu_manager import MenuManager
@@ -22,6 +25,9 @@ from src.scenes.scene import QuitActionKind, Scene
 from src.services import menu_creator_manager
 from src.services.language import *
 from src.services import options_manager
+from src.services.save_state_manager import load_save_data
+
+logger = logging.getLogger(__name__)
 
 
 class StartScene(Scene):
@@ -127,68 +133,64 @@ class StartScene(Scene):
         # Init the first level
         self.level = StartScene.load_new_level(0, self.generate_level_window())
 
+    def _show_load_error(self, message: str) -> None:
+        """Display an error message when loading fails."""
+        name: str = "Load Game"
+        width: int = self.screen.get_width() // 2
+        self.menu_manager.open_menu(
+            InfoBox(
+                name,
+                [
+                    [
+                        TextElement(
+                            message,
+                            font=fonts["MENU_SUB_TITLE_FONT"],
+                        )
+                    ]
+                ],
+                width=width,
+                background_path="imgs/interface/PopUpMenu.png",
+            )
+        )
+
     def load_game(self, game_id: int) -> None:
         """
-        Load a saved game from local directory.
+        Load a saved game.
 
         Keyword arguments:
         game_id -- the id of the saved file that should be load
         """
+        save_data = load_save_data(game_id)
+
+        if not save_data:
+            logger.info(f"No save data found for slot {game_id}")
+            self._show_load_error("No saved game.")
+            return
+
         try:
-            with open(f"saves/save_{game_id}.xml", "r", encoding="utf-8") as save:
-                tree_root: etree.Element = etree.parse(save).getroot()
-                level_id = int(tree_root.find("level/index").text.strip())
-                level_path = f"maps/level_{level_id}/"
-                game_status = tree_root.find("level/phase").text.strip()
-                turn_nb = int(tree_root.find("level/turn").text.strip())
+            tree_root: etree.Element = etree.parse(StringIO(save_data)).getroot()
+            level_id = int(tree_root.find("level/index").text.strip())
+            level_path = f"maps/level_{level_id}/"
+            game_status = tree_root.find("level/phase").text.strip()
+            turn_nb = int(tree_root.find("level/turn").text.strip())
 
-                self.level = LevelScene(
-                    StartScene.generate_level_window(),
-                    level_path,
-                    level_id,
-                    LevelStatus[game_status],
-                    turn_nb,
-                    tree_root.find("level/entities"),
-                )
-
-        except XMLSyntaxError:
-            # File does not contain expected values and may be corrupt
-            name: str = "Load Game"
-            width: int = self.screen.get_width() // 2
-            self.menu_manager.open_menu(
-                InfoBox(
-                    name,
-                    [
-                        [
-                            TextElement(
-                                "Unable to load saved game. Save file appears corrupt.",
-                                font=fonts["MENU_SUB_TITLE_FONT"],
-                            )
-                        ]
-                    ],
-                    width=width,
-                    background_path="imgs/interface/PopUpMenu.png",
-                )
+            self.level = LevelScene(
+                StartScene.generate_level_window(),
+                level_path,
+                level_id,
+                LevelStatus[game_status],
+                turn_nb,
+                tree_root.find("level/entities"),
             )
+            logger.info(f"Loaded game from slot {game_id}")
 
-        except FileNotFoundError:
-            # No saved game
-            name: str = "Load Game"
-            width: int = self.screen.get_width() // 2
-            self.menu_manager.open_menu(
-                InfoBox(
-                    name,
-                    [
-                        [
-                            TextElement(
-                                "No saved game.", font=fonts["MENU_SUB_TITLE_FONT"]
-                            )
-                        ]
-                    ],
-                    width=width,
-                    background_path="imgs/interface/PopUpMenu.png",
-                )
-            )
+        except XMLSyntaxError as e:
+            logger.error(f"Failed to parse save data for slot {game_id}: {e}")
+            self._show_load_error("Unable to load saved game. Save file appears corrupt.")
+
+        except Exception as e:
+            logger.error(f"Unexpected error loading save slot {game_id}: {e}")
+            self._show_load_error("Unable to load saved game.")
 
     def load_menu(self) -> None:
         """

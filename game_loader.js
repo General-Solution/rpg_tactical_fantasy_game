@@ -5,6 +5,9 @@
 const PYODIDE_VERSION = '0.27.0';
 const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 
+// Storage key prefix for localStorage - must match STORAGE_KEY_PREFIX in storage.py
+const STORAGE_KEY_PREFIX = 'rpgtfg_';
+
 class GameLoader {
     constructor() {
         this.loadingStatus = document.getElementById('loading-status');
@@ -100,8 +103,58 @@ os.remove('/tmp/assets.zip')
         `);
     }
 
+    setupLocalStorageBridge() {
+        // Expose localStorage functions to Python via globalThis
+        globalThis.gameStorage = {
+            setItem: (key, value) => {
+                try {
+                    localStorage.setItem(STORAGE_KEY_PREFIX + key, value);
+                    return true;
+                } catch (e) {
+                    console.error('localStorage setItem failed:', e);
+                    return false;
+                }
+            },
+            getItem: (key) => {
+                try {
+                    return localStorage.getItem(STORAGE_KEY_PREFIX + key);
+                } catch (e) {
+                    console.error('localStorage getItem failed:', e);
+                    return null;
+                }
+            },
+            removeItem: (key) => {
+                try {
+                    localStorage.removeItem(STORAGE_KEY_PREFIX + key);
+                    return true;
+                } catch (e) {
+                    console.error('localStorage removeItem failed:', e);
+                    return false;
+                }
+            },
+            getAllKeys: () => {
+                try {
+                    const keys = [];
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const key = localStorage.key(i);
+                        if (key && key.startsWith(STORAGE_KEY_PREFIX)) {
+                            keys.push(key.substring(STORAGE_KEY_PREFIX.length));
+                        }
+                    }
+                    return keys;
+                } catch (e) {
+                    console.error('localStorage getAllKeys failed:', e);
+                    return [];
+                }
+            }
+        };
+    }
+
     async setupPygameEnvironment() {
         this.setProgress(60, 'Setting up pygame environment...');
+
+        // Setup localStorage bridge for Python
+        this.setupLocalStorageBridge();
 
         await this.pyodide.runPythonAsync(`
 import os

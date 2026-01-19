@@ -43,7 +43,10 @@ from src.gui.fonts import fonts
 from src.gui.position import Position
 from src.gui.tools import determine_gauge_color
 from src.services.language import *
+from src.services.storage import is_web_environment
+from src.services.save_state_manager import load_save_data
 import xml.etree.ElementTree as ET
+from io import StringIO
 import logging
 
 MAP_WIDTH = TILE_SIZE * 20
@@ -1262,23 +1265,29 @@ def create_reward_menu(mission: Mission) -> InfoBox:
 def create_start_menu(buttons_callback: dict[str, Callable]) -> InfoBox:
     """
     Return the interface of the main menu of the game (in the start screen).
+    In web version, the exit button is hidden since there's nowhere to exit to.
     """
+    buttons = [
+        [
+            Button(title=STR_NEW_GAME, callback=buttons_callback["new_game"]),
+        ],
+        [
+            Button(title=STR_LOAD_GAME, callback=buttons_callback["load_menu"]),
+        ],
+        [
+            Button(title=STR_OPTIONS, callback=buttons_callback["options_menu"]),
+        ],
+    ]
+
+    # Only show exit button in desktop version
+    if not is_web_environment():
+        buttons.append([
+            Button(title=STR_EXIT_GAME, callback=buttons_callback["exit_game"]),
+        ])
+
     return InfoBox(
         STR_GAME_TITLE,
-        [
-            [
-                Button(title=STR_NEW_GAME, callback=buttons_callback["new_game"]),
-            ],
-            [
-                Button(title=STR_LOAD_GAME, callback=buttons_callback["load_menu"]),
-            ],
-            [
-                Button(title=STR_OPTIONS, callback=buttons_callback["options_menu"]),
-            ],
-            [
-                Button(title=STR_EXIT_GAME, callback=buttons_callback["exit_game"]),
-            ],
-        ],
+        buttons,
         width=START_MENU_WIDTH,
         has_close_button=False,
     )
@@ -1360,31 +1369,46 @@ def create_options_menu(
         width=START_MENU_WIDTH,
     )
 
+def _get_save_timestamp(slot_id: int) -> str:
+    """
+    Get the timestamp from a save slot.
+
+    Args:
+        slot_id: The save slot number
+
+    Returns:
+        The timestamp string if found, empty string otherwise
+    """
+    save_data = load_save_data(slot_id)
+    if not save_data:
+        return ""
+
+    try:
+        save_file = ET.parse(StringIO(save_data))
+        save_timestamp = save_file.find(".//timestamp")
+        if save_timestamp is not None:
+            return save_timestamp.text or ""
+    except ET.ParseError as e:
+        logging.error(f"Cannot parse save data for slot {slot_id}: {e}")
+
+    return ""
+
+
 def _generate_saves_grid(button_function):
     """
+    Generate save slot buttons for the load/save menu.
+
     Args:
-        button_function: either load_game_function or save_game_function, depending on if
+        button_function: Either load_game_function or save_game_function, depending on if
         the Load menu or Save menu is being generated
 
     Returns:
-        A list of save slots for the Load or Save menu creator to use to generate the grid of save slots
+        A list of save slot buttons for the menu
     """
-
     element_grid = []
 
     for i in range(SAVE_SLOTS):
-        # Look through the save files for presence of the timestamp tag, and if found include below the save slot title.
-        save_time = ""
-        try:
-            save_file = ET.parse(f"saves/save_{i}.xml")
-            save_timestamp = save_file.find(".//timestamp")
-            if save_timestamp is not None:
-                save_time = save_timestamp.text
-            else:
-                save_time = ""
-        except:
-            logging.error(f"Cannot parse save file: save_{i}.xml")
-            pass
+        save_time = _get_save_timestamp(i)
 
         element_grid.append(
             [
